@@ -25,144 +25,18 @@ struct SSHWorkspacesView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 23) {
-                    JobList(computer: session.mac.id)
-                    if let message = board.message {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "exclamationmark.circle")
-                            Text(message).font(.callout)
-                            Spacer(minLength: 0)
-                            Button { board.message = nil } label: { Image(systemName: "xmark") }
-                                .accessibilityLabel("Dismiss message")
-                        }.foregroundStyle(Color.ink).padding(16)
-                            .background(.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 18))
-                    }
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 6) {
-                            Text("SSH workspaces").font(.title2.bold())
-                            Spacer()
-                            if board.busy != nil {
-                                ProgressView().controlSize(.small).padding(.trailing, 10)
-                            } else {
-                                Button { board.refresh() } label: {
-                                    Image(systemName: "arrow.clockwise").frame(width: 38, height: 38)
-                                }.accessibilityLabel("Refresh workspaces")
-                            }
-                        }.frame(minHeight: 38)
-                        if status?.hasTmux == true {
-                            HStack(spacing: 12) {
-                                newButton(.shell, "New shell")
-                                newButton(.agent, "Oh My Pi")
-                            }
-                            if running.isEmpty {
-                                Text("Workspaces stay open on this host when you disconnect.")
-                                    .font(.subheadline).foregroundStyle(Color.muted).lineSpacing(3).padding(.vertical, 4)
-                            } else {
-                                ForEach(running) { row($0, live: true) }
-                            }
-                            if !ended.isEmpty {
-                                unavailableLabel
-                                ForEach(ended) { row($0, live: false) }
-                            }
-                        } else if status != nil {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Label("Set up tmux", systemImage: "terminal").font(.headline)
-                                Text("Persistent shells need tmux. You can still use SSH and Screen Sharing.")
-                                    .font(.subheadline).foregroundStyle(Color.muted)
-                                Button("View setup", action: { showSetup = true }).font(.subheadline.bold())
-                                if status?.canOpenDesktop == true && status?.hasOMP == true {
-                                    Button("Start Oh My Pi in Tern on Mac") { nativeAgent = true; newKind = .agent }
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
-                                .orbitPanel(23)
-                        } else if board.busy != nil {
-                            Text("Checking the host…").foregroundStyle(Color.muted)
-                        } else {
-                            Button("Check again") { board.refresh() }.buttonStyle(ActionStyle())
-                        }
-                    }
-                    if let status {
-                        if !status.isLinux {
-                            Button {
-                                if status.hasTern { board.openOnMac() }
-                                else { showSetup = true }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    ConnectionIcon(service: .tern)
-                                    Text(status.hasTern ? "Open Tern on Mac" : "Set up Tern").font(.headline)
-                                    Spacer()
-                                    Image(systemName: "arrow.up.right")
-                                }.padding(16).orbitPanel(20)
-                            }.buttonStyle(OrbitPress()).disabled(board.busy != nil).accessibilityIdentifier("openTern")
-                        }
-                        Button { showSetup = true } label: {
-                            VStack(alignment: .leading, spacing: 14) {
-                                HStack {
-                                    Text("Host setup").font(.headline)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.muted)
-                                }
-                                HStack(spacing: 16) {
-                                    requirement("Tern", status.hasTern)
-                                    requirement("tmux", status.hasTmux)
-                                    requirement("OMP", status.hasOMP)
-                                }
-                            }.padding(18)
-                                .orbitPanel(23)
-                        }.buttonStyle(OrbitPress()).accessibilityIdentifier("ternSetup")
-                    }
-                    HStack(spacing: 12) {
-                        Button { session.switchTo(.desktop) } label: { Label("Screen", systemImage: "display") }
-                        Button { session.switchTo(.terminal) } label: { Label("SSH", systemImage: "terminal") }
-                    }.buttonStyle(ActionStyle(primary: false, compact: true)).orbitCluster()
-                }
-                .frame(maxWidth: 630).frame(maxWidth: .infinity).padding(.horizontal, 20)
-                .padding(.top, 12).padding(.bottom, 28)
+                scrollContent
             }
-            .foregroundStyle(Color.ink).background { OrbitBackdrop(quiet: true) }
+            .foregroundStyle(Color.ink)
+            .background { OrbitBackdrop(quiet: true) }
             .animation(reduced ? nil : .smooth(duration: 0.31), value: running.map(\.id))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if !session.embedded {
-                        Button(action: session.disconnect) { Image(systemName: "xmark") }.accessibilityLabel("Disconnect")
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 2) {
-                        Text(session.mac.name).font(.headline).lineLimit(1)
-                        HStack(spacing: 5) {
-                            Circle().fill(.mint).frame(width: 7, height: 7)
-                            Text("SSH · \(session.route?.rawValue ?? "")").font(.caption).foregroundStyle(Color.muted)
-                        }
-                    }.accessibilityElement(children: .combine)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Minimize session", systemImage: "rectangle.on.rectangle") { session.minimize() }
-                        ForEach(session.embedded ? [] : session.mac.routes()) { route in
-                            Button("Reconnect via \(route.rawValue)", systemImage: route.symbol) { selectedRoute = route }
-                        }
-                        Button("Browse Files", systemImage: "folder") { session.switchTo(.files) }
-                        Button("Host setup", systemImage: "book") { showSetup = true }
-                    } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Workspace options")
-                }
-            }
+            .toolbar { toolbarContent }
             .onChange(of: session.readyForOMP, initial: true) { _, ready in
-                guard ready, session.consumeOMPRequest() else { return }
-                if let existing = running.first(where: { $0.kind == .agent }) {
-                    board.open(existing)
-                } else if status?.hasOMP == true && status?.hasTmux == true {
-                    nativeAgent = status?.canOpenDesktop == true
-                    newKind = .agent
-                } else {
-                    showSetup = true
-                }
+                handleOMPChange(ready)
             }
             .onChange(of: session.readyForWorkspace, initial: true) { _, ready in
-                guard ready, session.consumeWorkspaceRequest() else { return }
-                if let existing = running.first { board.open(existing) }
-                else if status?.hasTmux != true || status?.hasTern != true { showSetup = true }
+                handleWorkspaceChange(ready)
             }
             .sheet(item: $newKind) { kind in
                 NewWorkspaceView(board: board, kind: kind, allowNative: nativeAgent).privateWhileInactive()
@@ -171,17 +45,231 @@ struct SSHWorkspacesView: View {
                 NavigationStack { WorkspaceSetup(board: board, host: session.mac.name).toolbar { CloseButton() } }
                     .privateWhileInactive()
             }
-            .confirmationDialog("Remove the local shortcut? Nothing on your Mac will be changed.", isPresented: .init(
-                get: { forget != nil }, set: { if !$0 { forget = nil } }
-            ), titleVisibility: .visible, presenting: forget) { item in
+            .confirmationDialog(
+                "Remove the local shortcut? Nothing on your Mac will be changed.",
+                isPresented: forgetBinding,
+                titleVisibility: .visible,
+                presenting: forget
+            ) { item in
                 Button("Forget workspace", role: .destructive) { board.forget(item) }
             }
-            .confirmationDialog("Reconnect using this address?", isPresented: .init(
-                get: { selectedRoute != nil }, set: { if !$0 { selectedRoute = nil } }
-            ), presenting: selectedRoute) { route in
+            .confirmationDialog(
+                "Reconnect using this address?",
+                isPresented: routeBinding,
+                presenting: selectedRoute
+            ) { route in
                 Button("Use \(route.rawValue)") { session.start(only: route) }
             }
-        }.tint(.action)
+        }
+        .tint(.action)
+    }
+
+    private var forgetBinding: Binding<Bool> {
+        Binding(get: { forget != nil }, set: { if !$0 { forget = nil } })
+    }
+
+    private var routeBinding: Binding<Bool> {
+        Binding(get: { selectedRoute != nil }, set: { if !$0 { selectedRoute = nil } })
+    }
+
+    private func handleOMPChange(_ ready: Bool) {
+        guard ready, session.consumeOMPRequest() else { return }
+        if let existing = running.first(where: { $0.kind == .agent }) {
+            board.open(existing)
+        } else if status?.hasOMP == true && status?.hasTmux == true {
+            nativeAgent = status?.canOpenDesktop == true
+            newKind = .agent
+        } else {
+            showSetup = true
+        }
+    }
+
+    private func handleWorkspaceChange(_ ready: Bool) {
+        guard ready, session.consumeWorkspaceRequest() else { return }
+        if let existing = running.first {
+            board.open(existing)
+        } else if status?.hasTmux != true || status?.hasTern != true {
+            showSetup = true
+        }
+    }
+
+    private var scrollContent: some View {
+        VStack(alignment: .leading, spacing: 23) {
+            JobList(computer: session.mac.id)
+            if let message = board.message {
+                messageBanner(message)
+            }
+            workspacesSection
+            if let status {
+                hostStatusSection(status)
+            }
+            bottomActions
+        }
+        .frame(maxWidth: 630)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 28)
+    }
+
+    private func messageBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.circle")
+            Text(message).font(.callout)
+            Spacer(minLength: 0)
+            Button { board.message = nil } label: { Image(systemName: "xmark") }
+                .accessibilityLabel("Dismiss message")
+        }
+        .foregroundStyle(Color.ink)
+        .padding(16)
+        .background(.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var workspacesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            workspacesHeader
+            if status?.hasTmux == true {
+                tmuxReadyContent
+            } else if status != nil {
+                tmuxSetupCard
+            } else if board.busy != nil {
+                Text("Checking the host…").foregroundStyle(Color.muted)
+            } else {
+                Button("Check again") { board.refresh() }.buttonStyle(ActionStyle())
+            }
+        }
+    }
+
+    private var workspacesHeader: some View {
+        HStack(spacing: 6) {
+            Text("SSH workspaces").font(.title2.bold())
+            Spacer()
+            if board.busy != nil {
+                ProgressView().controlSize(.small).padding(.trailing, 10)
+            } else {
+                Button { board.refresh() } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 38, height: 38)
+                }.accessibilityLabel("Refresh workspaces")
+            }
+        }
+        .frame(minHeight: 38)
+    }
+
+    @ViewBuilder
+    private var tmuxReadyContent: some View {
+        HStack(spacing: 12) {
+            newButton(.shell, "New shell")
+            newButton(.agent, "Oh My Pi")
+        }
+        if running.isEmpty {
+            Text("Workspaces stay open on this host when you disconnect.")
+                .font(.subheadline)
+                .foregroundStyle(Color.muted)
+                .lineSpacing(3)
+                .padding(.vertical, 4)
+        } else {
+            ForEach(running) { row($0, live: true) }
+        }
+        if !ended.isEmpty {
+            unavailableLabel
+            ForEach(ended) { row($0, live: false) }
+        }
+    }
+
+    private var tmuxSetupCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Set up tmux", systemImage: "terminal").font(.headline)
+            Text("Persistent shells need tmux. You can still use SSH and Screen Sharing.")
+                .font(.subheadline)
+                .foregroundStyle(Color.muted)
+            Button("View setup", action: { showSetup = true }).font(.subheadline.bold())
+            if status?.canOpenDesktop == true && status?.hasOMP == true {
+                Button("Start Oh My Pi in Tern on Mac") {
+                    nativeAgent = true
+                    newKind = .agent
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .orbitPanel(23)
+    }
+
+    @ViewBuilder
+    private func hostStatusSection(_ status: WorkspaceInventory) -> some View {
+        if !status.isLinux {
+            Button {
+                if status.hasTern { board.openOnMac() }
+                else { showSetup = true }
+            } label: {
+                HStack(spacing: 12) {
+                    ConnectionIcon(service: .tern)
+                    Text(status.hasTern ? "Open Tern on Mac" : "Set up Tern").font(.headline)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                }
+                .padding(16)
+                .orbitPanel(20)
+            }
+            .buttonStyle(OrbitPress())
+            .disabled(board.busy != nil)
+            .accessibilityIdentifier("openTern")
+        }
+        Button { showSetup = true } label: {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Host setup").font(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Color.muted)
+                }
+                HStack(spacing: 16) {
+                    requirement("Tern", status.hasTern)
+                    requirement("tmux", status.hasTmux)
+                    requirement("OMP", status.hasOMP)
+                }
+            }
+            .padding(18)
+            .orbitPanel(23)
+        }
+        .buttonStyle(OrbitPress())
+        .accessibilityIdentifier("ternSetup")
+    }
+
+    private var bottomActions: some View {
+        HStack(spacing: 12) {
+            Button { session.switchTo(.desktop) } label: { Label("Screen", systemImage: "display") }
+            Button { session.switchTo(.terminal) } label: { Label("SSH", systemImage: "terminal") }
+        }
+        .buttonStyle(ActionStyle(primary: false, compact: true))
+        .orbitCluster()
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            if !session.embedded {
+                Button(action: session.disconnect) { Image(systemName: "xmark") }.accessibilityLabel("Disconnect")
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            VStack(spacing: 2) {
+                Text(session.mac.name).font(.headline).lineLimit(1)
+                HStack(spacing: 5) {
+                    Circle().fill(.mint).frame(width: 7, height: 7)
+                    Text("SSH · \(session.route?.rawValue ?? "")").font(.caption).foregroundStyle(Color.muted)
+                }
+            }.accessibilityElement(children: .combine)
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Button("Minimize session", systemImage: "rectangle.on.rectangle") { session.minimize() }
+                ForEach(session.embedded ? [] : session.mac.routes()) { route in
+                    Button("Reconnect via \(route.rawValue)", systemImage: route.symbol) { selectedRoute = route }
+                }
+                Button("Browse Files", systemImage: "folder") { session.switchTo(.files) }
+                Button("Host setup", systemImage: "book") { showSetup = true }
+            } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Workspace options")
+        }
     }
 
     private func requirement(_ title: String, _ found: Bool) -> some View {
