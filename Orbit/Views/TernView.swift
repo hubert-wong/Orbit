@@ -15,6 +15,13 @@ struct SSHWorkspacesView: View {
     private var running: [Workspace] { board.records.filter(board.isRunning) }
     private var ended: [Workspace] { board.records.filter { !board.isRunning($0) } }
 
+    private var unavailableLabel: some View {
+        Text("Unavailable")
+            .font(Font.subheadline.bold())
+            .foregroundStyle(Color.muted)
+            .padding(.top, CGFloat(6))
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -54,7 +61,7 @@ struct SSHWorkspacesView: View {
                                 ForEach(running) { row($0, live: true) }
                             }
                             if !ended.isEmpty {
-                                Text("Unavailable").font(.subheadline.bold()).foregroundStyle(Color.muted).padding(.top, 6)
+                                unavailableLabel
                                 ForEach(ended) { row($0, live: false) }
                             }
                         } else if status != nil {
