@@ -1,0 +1,134 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_widget:
+        description: "Include OrbitWidget extension (uses extra App ID on free Apple accounts)"
+        type: boolean
+        required: false
+        default: false
+      include_watch:
+        description: "Include OrbitWatch companion app (downloads watchOS SDK, uses extra App ID)"
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "**.md"
+      - "Docs/**"
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check toolchain versions
+        run: |
+          xcodebuild -version
+          python3 --version
+          ruby --version
+
+      - name: Run Orbit setup (pinned VNC package + SVG device art)
+        run: python3 Tools/setup.py
+
+      - name: Download watchOS platform (only if OrbitWatch enabled)
+        if: ${{ inputs.include_watch == true }}
+        run: xcodebuild -downloadPlatform watchOS
+
+      - name: Prune disabled extensions for free Apple ID sideloading
+        if: ${{ inputs.include_watch != true || inputs.include_widget != true }}
+        env:
+          INCLUDE_WATCH: ${{ inputs.include_watch == true && 'true' || 'false' }}
+          INCLUDE_WIDGET: ${{ inputs.include_widget == true && 'true' || 'false' }}
+        run: |
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          ruby <<'RUBY'
+          require 'yaml'
+
+          include_watch = ENV['INCLUDE_WATCH'] == 'true'
+          include_widget = ENV['INCLUDE_WIDGET'] == 'true'
+
+          project = YAML.load_file('project.yml')
+          orbit = project['targets']['Orbit']
+
+          unless include_watch
+            orbit['dependencies'].reject! { |d| d.is_a?(Hash) && d['target'] == 'OrbitWatch' }
+            project['targets'].delete('OrbitWatch')
+            project['targets'].delete('OrbitWatchUITests')
+            project['schemes'].delete('OrbitWatch') if project['schemes'].is_a?(Hash)
+            puts 'Pruned OrbitWatch and OrbitWatchUITests targets'
+          end
+
+          unless include_widget
+            orbit['dependencies'].reject! { |d| d.is_a?(Hash) && d['target'] == 'OrbitWidget' }
+            project['targets'].delete('OrbitWidget')
+            puts 'Pruned OrbitWidget target'
+          end
+
+          File.write('project.yml', YAML.dump(project))
+          RUBY
+
+          if [ "$INCLUDE_WIDGET" != "true" ]; then
+            /usr/libexec/PlistBuddy -c "Delete :keychain-access-groups:1" Orbit/Orbit.entitlements || true
+          fi
+
+          xcodegen generate
+
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: build/SourcePackages
+          key: spm-${{ hashFiles('project.yml', 'Packages/HarborBridge/Package.swift', 'Packages/rootshell-vnc/UPSTREAM', 'Packages/rootshell-vnc/Orbit.patch') }}
+          restore-keys: |
+            spm-
+
+      - name: Build unsigned Orbit.app
+        run: |
+          xcodebuild \
+            -project Orbit.xcodeproj \
+            -scheme Orbit \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_ALLOWED=NO \
+            CODE_SIGN_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ORBIT_PUSH=NO \
+            build
+
+      - name: Package unsigned Orbit.ipa
+        env:
+          INCLUDE_WATCH: ${{ inputs.include_watch == true && 'true' || 'false' }}
+          INCLUDE_WIDGET: ${{ inputs.include_widget == true && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          rm -rf ipa_stage Orbit.ipa
+          mkdir -p ipa_stage/Payload
+          cp -R build/Build/Products/Release-iphoneos/Orbit.app ipa_stage/Payload/Orbit.app
+
+          if [ "$INCLUDE_WATCH" != "true" ]; then
+            rm -rf ipa_stage/Payload/Orbit.app/Watch
+          fi
+          if [ "$INCLUDE_WIDGET" != "true" ]; then
+            rm -rf ipa_stage/Payload/Orbit.app/PlugIns
+          fi
+
+          cd ipa_stage
+          zip -r -y ../Orbit.ipa Payload
+          ls -lh ../Orbit.ipa
+
+      - name: Upload Orbit.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orbit-unsigned-ipa
+          path: Orbit.ipa
+          if-no-files-found: error
+          retention-days: 30
