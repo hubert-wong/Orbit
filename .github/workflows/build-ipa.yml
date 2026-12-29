@@ -48,7 +48,11 @@ jobs:
           INCLUDE_WATCH: ${{ inputs.include_watch == true && 'true' || 'false' }}
           INCLUDE_WIDGET: ${{ inputs.include_widget == true && 'true' || 'false' }}
         run: |
-          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip
+            unzip -q -o /tmp/xcodegen.zip -d /tmp/xcodegen_bin
+            /tmp/xcodegen_bin/xcodegen/install.sh
+          fi
           ruby <<'RUBY'
           require 'yaml'
 
@@ -98,6 +102,8 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
             CODE_SIGN_ALLOWED=NO \
             CODE_SIGN_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
